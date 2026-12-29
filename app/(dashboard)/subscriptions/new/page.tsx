@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { requireUser } from "@/lib/auth/require-user";
-import { ensureDefaultExpenseCategories } from "@/server/repositories/expense-categories";
+import { listExpenseCategories } from "@/server/repositories/expense-categories";
 import { RecurringRuleForm } from "@/components/subscriptions/recurring-rule-form";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -19,6 +19,6 @@ export default function NewRecurringRulePage() {
 
 async function NewRecurringRuleContent() {
   const user = await requireUser();
-  const categories = await ensureDefaultExpenseCategories(user.id);
+  const categories = await listExpenseCategories(user.id);
   return <RecurringRuleForm categories={categories} />;
 }

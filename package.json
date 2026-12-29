@@ -12,7 +12,9 @@
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
     "test:vault-crypto": "tsx --require ./scripts/_stub-server-only.cjs scripts/test-vault-crypto.ts",
-    "test:recurrence": "tsx scripts/test-recurrence.ts"
+    "test:recurrence": "tsx scripts/test-recurrence.ts",
+    "test:helpers": "tsx scripts/test-helpers.ts",
+    "test": "pnpm test:vault-crypto && pnpm test:recurrence && pnpm test:helpers"
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",
@@ -28,7 +30,7 @@
     "embla-carousel-react": "^8.6.0",
     "input-otp": "^1.4.2",
     "lucide-react": "^1.28.0",
-    "next": "16.2.12",
+    "next": "16.5.3",
     "next-auth": "5.0.0-beta.32",
     "next-themes": "^0.4.6",
     "radix-ui": "^1.6.7",
@@ -52,7 +54,7 @@
     "@types/react-dom": "^19.2.4",
     "drizzle-kit": "1.0.0-rc.4",
     "eslint": "^9.39.5",
-    "eslint-config-next": "16.2.12",
+    "eslint-config-next": "16.5.3",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.23.5",
     "typescript": "^5.9.3"

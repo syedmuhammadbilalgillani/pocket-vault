@@ -1,23 +1,21 @@
 import "server-only";
-import { and, asc, eq, gt, sql } from "drizzle-orm";
-import { unstable_cache, revalidateTag } from "next/cache";
+import { and, asc, eq, gt, lt } from "drizzle-orm"
+import { cacheUserData, invalidateUserData } from "@/lib/cache";
+import { syncedEdit, toWire } from "@/lib/database/edit-stamps";
 
 import { db } from "@/lib/database/connection";
 import { vaultCategories, users } from "@/lib/database/schema";
 
-export const listVaultCategories = unstable_cache(
-  async (userId: string) => {
-    return db
-      .select()
-      .from(vaultCategories)
-      .where(eq(vaultCategories.userId, userId))
-      .orderBy(asc(vaultCategories.name));
-  },
-  ["listVaultCategories"],
-  {
-    tags: ["vault-module-vault-categories"],
-  },
-);
+export async function listVaultCategories(userId: string) {
+  "use cache";
+  cacheUserData(userId, "vault-categories");
+
+  return db
+    .select()
+    .from(vaultCategories)
+    .where(eq(vaultCategories.userId, userId))
+    .orderBy(asc(vaultCategories.name));
+}
 
 export async function getOrCreateVaultCategory(
   userId: string,
@@ -38,7 +36,7 @@ export async function getOrCreateVaultCategory(
     .insert(vaultCategories)
     .values({ userId, name, icon })
     .returning();
-  revalidateTag("vault-module-vault-categories", "max");
+  invalidateUserData(userId, "vault-categories");
   return created;
 }
 
@@ -57,29 +55,24 @@ export const SUGGESTED_VAULT_CATEGORIES = [
   "Other",
 ];
 
-// Seeded exactly once per user, tracked via users.vaultCategoriesSeeded —
-// not by "does this user currently have zero categories" (see the same
-// fix and rationale in server/repositories/expense-categories.ts).
-export async function ensureDefaultVaultCategories(userId: string) {
-  const [user] = await db
-    .select({ vaultCategoriesSeeded: users.vaultCategoriesSeeded })
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
+// Seeded exactly once per user, at sign-in (see the same pattern and rationale
+// in server/repositories/expense-categories.ts).
+export async function seedDefaultVaultCategories(userId: string) {
+  const claimed = await db
+    .update(users)
+    .set({ vaultCategoriesSeeded: true })
+    .where(and(eq(users.id, userId), eq(users.vaultCategoriesSeeded, false)))
+    .returning({ id: users.id });
+  if (claimed.length === 0) return;
 
-  if (user?.vaultCategoriesSeeded) {
-    return listVaultCategories(userId);
+  try {
+    await db.insert(vaultCategories).values(SUGGESTED_VAULT_CATEGORIES.map((name) => ({ userId, name })));
+  } catch (error) {
+    await db.update(users).set({ vaultCategoriesSeeded: false }).where(eq(users.id, userId));
+    throw error;
   }
 
-  const created = await db
-    .insert(vaultCategories)
-    .values(SUGGESTED_VAULT_CATEGORIES.map((name) => ({ userId, name })))
-    .returning();
-
-  await db.update(users).set({ vaultCategoriesSeeded: true }).where(eq(users.id, userId));
-
-  revalidateTag("vault-module-vault-categories", "max");
-  return created;
+  invalidateUserData(userId, "vault-categories");
 }
 
 // --- Sync engine support (native-app) ---
@@ -88,10 +81,12 @@ export async function ensureDefaultVaultCategories(userId: string) {
 // native) — they're only ever created, never removed — so this is just a
 // plain "created or updated since" query, no tombstone handling needed.
 export async function listVaultCategoriesChangedSince(userId: string, since: Date) {
-  return db
+  const rows = await db
     .select()
     .from(vaultCategories)
-    .where(and(eq(vaultCategories.userId, userId), gt(vaultCategories.updatedAt, since)));
+    .where(and(eq(vaultCategories.userId, userId), gt(vaultCategories.updatedAt, since)))
+
+  return rows.map(toWire)
 }
 
 // Additive alongside getOrCreateVaultCategory, which stays as-is for the
@@ -103,16 +98,17 @@ export async function upsertVaultCategoryFromSync(
   values: { name: string; icon: string | null },
   clientUpdatedAt: Date,
 ) {
+  const stamps = syncedEdit(clientUpdatedAt)
   const [row] = await db
     .insert(vaultCategories)
-    .values({ id, userId, ...values, updatedAt: clientUpdatedAt })
+    .values({ id, userId, ...values, ...stamps })
     .onConflictDoUpdate({
       target: vaultCategories.id,
-      set: { ...values, updatedAt: clientUpdatedAt },
-      setWhere: sql`${vaultCategories.userId} = ${userId} and ${vaultCategories.updatedAt} < ${clientUpdatedAt}`,
+      set: { ...values, ...stamps },
+      setWhere: and(eq(vaultCategories.userId, userId), lt(vaultCategories.editedAt, stamps.editedAt)),
     })
     .returning();
 
-  revalidateTag("vault-module-vault-categories", "max");
+  invalidateUserData(userId, "vault-categories");
   return row;
 }

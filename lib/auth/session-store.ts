@@ -68,6 +68,13 @@ export async function revokeSession(sessionId: string, userId: string) {
     .where(and(eq(sessions.id, sessionId), eq(sessions.userId, userId)))
 }
 
+export async function revokeSessionByToken(token: string) {
+  await db
+    .update(sessions)
+    .set({ revokedAt: new Date() })
+    .where(and(eq(sessions.tokenHash, hashToken(token)), isNull(sessions.revokedAt)))
+}
+
 export async function revokeAllOtherSessions(userId: string, currentSessionId: string) {
   await db
     .update(sessions)

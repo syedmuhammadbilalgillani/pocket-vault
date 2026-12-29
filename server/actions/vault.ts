@@ -1,6 +1,5 @@
 "use server";
 
-import { revalidatePath, revalidateTag } from "next/cache";
 import { z } from "zod";
 
 import { requireUser } from "@/lib/auth/require-user";
@@ -75,8 +74,6 @@ export async function createVaultItem(
   });
 
   await logAuditEvent({ userId: user.id, eventType: "vault_item.created" });
-  revalidateTag("vault-module-vault-items", "max");
-  revalidatePath("/vault");
 
   return { status: "success", itemId: item.id };
 }
@@ -107,9 +104,9 @@ export async function updateVaultItem(
   // it with a decrypted value (see vault-item-form.tsx) — so blank here
   // means "unchanged," not "clear it." Carry the existing plaintext
   // password forward so it survives being re-encrypted under the new DEK.
-  const passwordToStore = passwordChanged
-    ? secretFields.password
-    : decryptVaultItem(existing, ["password"]).password;
+  // Custom fields aren't in the form, so they're carried forward the same way.
+  const current = decryptVaultItem(existing, ["password", "customFields"]);
+  const passwordToStore = passwordChanged ? secretFields.password : current.password;
 
   // Re-encrypting always generates a brand new DEK — see vault-item-crypto.ts.
   const encrypted = encryptVaultItem({
@@ -117,6 +114,7 @@ export async function updateVaultItem(
     password: passwordToStore || undefined,
     website: secretFields.website || undefined,
     notes: secretFields.notes || undefined,
+    customFields: current.customFields,
   });
 
   await updateVaultItemRow(user.id, id, {
@@ -130,9 +128,6 @@ export async function updateVaultItem(
   });
 
   await logAuditEvent({ userId: user.id, eventType: "vault_item.updated" });
-  revalidateTag("vault-module-vault-items", "max");
-  revalidatePath("/vault");
-  revalidatePath(`/vault/${id}`);
 
   return { status: "success" };
 }
@@ -141,18 +136,12 @@ export async function deleteVaultItem(id: string) {
   const user = await requireUser();
   await softDeleteVaultItemRow(user.id, id);
   await logAuditEvent({ userId: user.id, eventType: "vault_item.deleted" });
-  revalidateTag("vault-module-vault-items", "max");
-  revalidatePath("/vault");
-  revalidatePath("/vault/trash");
 }
 
 export async function restoreVaultItem(id: string) {
   const user = await requireUser();
   await restoreVaultItemRow(user.id, id);
   await logAuditEvent({ userId: user.id, eventType: "vault_item.restored" });
-  revalidateTag("vault-module-vault-items", "max");
-  revalidatePath("/vault");
-  revalidatePath("/vault/trash");
 }
 
 // On-demand decrypt for the reveal button. TODO: gate behind a

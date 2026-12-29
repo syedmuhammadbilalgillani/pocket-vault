@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { signIn } from "next-auth/react"
 import Link from "next/link"
 
+import { safeRedirectPath } from "@/lib/auth/safe-redirect"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Field, FieldGroup, FieldLabel, FieldError } from "@/components/ui/field"
@@ -18,7 +19,7 @@ const ERROR_MESSAGES: Record<string, string> = {
 export function LoginForm() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const callbackUrl = searchParams.get("callbackUrl") || "/dashboard"
+  const callbackUrl = safeRedirectPath(searchParams.get("callbackUrl"))
 
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string>()

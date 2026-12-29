@@ -1,58 +1,56 @@
 import "server-only";
-import { and, asc, eq, gt, gte, isNull, lte, or, sql } from "drizzle-orm";
-import { unstable_cache, revalidateTag } from "next/cache";
+import { and, asc, eq, gt, gte, isNull, lte, or, lt } from "drizzle-orm"
+import { cacheUserData, invalidateUserData } from "@/lib/cache";
+import { localEdit, syncedEdit, toWire } from "@/lib/database/edit-stamps";
+import { assertOwnsReferences } from "@/server/repositories/ownership";
 
 import { db } from "@/lib/database/connection";
 import { recurringRules } from "@/lib/database/schema";
 
-export const listRecurringRules = unstable_cache(
-  async (userId: string) => {
-    return db
-      .select()
-      .from(recurringRules)
-      .where(and(eq(recurringRules.userId, userId), isNull(recurringRules.deletedAt)))
-      .orderBy(asc(recurringRules.nextRunAt));
-  },
-  ["listRecurringRules"],
-  {
-    tags: ["vault-module-recurring-rules"],
-  },
-);
+export async function listRecurringRules(userId: string) {
+  "use cache";
+  cacheUserData(userId, "rules");
 
-export const getRecurringRule = unstable_cache(
-  async (userId: string, id: string) => {
-    const [row] = await db
-      .select()
-      .from(recurringRules)
-      .where(
-        and(
-          eq(recurringRules.id, id),
-          eq(recurringRules.userId, userId),
-          isNull(recurringRules.deletedAt),
-        ),
-      )
-      .limit(1);
-    return row ?? null;
-  },
-  ["getRecurringRule"],
-  {
-    tags: ["vault-module-recurring-rules"],
-  },
-);
+  return db
+    .select()
+    .from(recurringRules)
+    .where(and(eq(recurringRules.userId, userId), isNull(recurringRules.deletedAt)))
+    .orderBy(asc(recurringRules.nextRunAt));
+}
+
+export async function getRecurringRule(userId: string, id: string) {
+  "use cache";
+  cacheUserData(userId, "rules");
+
+  const [row] = await db
+    .select()
+    .from(recurringRules)
+    .where(
+      and(
+        eq(recurringRules.id, id),
+        eq(recurringRules.userId, userId),
+        isNull(recurringRules.deletedAt),
+      ),
+    )
+    .limit(1);
+  return row ?? null;
+}
 
 export async function insertRecurringRule(
   userId: string,
   values: Omit<
     typeof recurringRules.$inferInsert,
-    "userId" | "id" | "createdAt" | "updatedAt"
+    "userId" | "id" | "createdAt" | "updatedAt" | "editedAt"
   >,
 ) {
+  await assertOwnsReferences(userId, values);
+
   const [row] = await db
     .insert(recurringRules)
     .values({ userId, ...values })
     .returning();
 
-  revalidateTag("vault-module-recurring-rules", "max");
+  invalidateUserData(userId, "rules");
   return row;
 }
 
@@ -61,13 +59,15 @@ export async function updateRecurringRule(
   id: string,
   values: Partial<typeof recurringRules.$inferInsert>,
 ) {
+  await assertOwnsReferences(userId, values);
+
   const [row] = await db
     .update(recurringRules)
-    .set({ ...values, updatedAt: new Date() })
+    .set({ ...values, ...localEdit() })
     .where(and(eq(recurringRules.id, id), eq(recurringRules.userId, userId)))
     .returning();
 
-  revalidateTag("vault-module-recurring-rules", "max");
+  invalidateUserData(userId, "rules");
   return row ?? null;
 }
 
@@ -79,9 +79,21 @@ export async function updateRecurringRule(
 export async function deleteRecurringRule(userId: string, id: string) {
   await db
     .update(recurringRules)
-    .set({ deletedAt: new Date(), isActive: false })
+    .set({ deletedAt: new Date(), isActive: false, ...localEdit() })
     .where(and(eq(recurringRules.id, id), eq(recurringRules.userId, userId)));
-  revalidateTag("vault-module-recurring-rules", "max");
+  invalidateUserData(userId, "rules");
+}
+
+// Uncached read for mutations that depend on the current row.
+export async function findRecurringRule(userId: string, id: string) {
+  const [row] = await db
+    .select()
+    .from(recurringRules)
+    .where(
+      and(eq(recurringRules.id, id), eq(recurringRules.userId, userId), isNull(recurringRules.deletedAt)),
+    )
+    .limit(1);
+  return row ?? null;
 }
 
 // System-level query with NO userId scope, unlike every other repository
@@ -112,7 +124,7 @@ export async function getDueRecurringRules(asOf: Date) {
 // --- Sync engine support (native-app) ---
 
 export async function listRecurringRulesChangedSince(userId: string, since: Date) {
-  return db
+  const rows = await db
     .select()
     .from(recurringRules)
     .where(
@@ -120,7 +132,9 @@ export async function listRecurringRulesChangedSince(userId: string, since: Date
         eq(recurringRules.userId, userId),
         or(gt(recurringRules.updatedAt, since), gt(recurringRules.deletedAt, since)),
       ),
-    );
+    )
+
+  return rows.map(toWire)
 }
 
 // Additive alongside insertRecurringRule/updateRecurringRule, which stay
@@ -133,16 +147,18 @@ export async function upsertRecurringRuleFromSync(
   values: Omit<typeof recurringRules.$inferInsert, "id" | "userId">,
   clientUpdatedAt: Date,
 ) {
+  await assertOwnsReferences(userId, values)
+  const stamps = syncedEdit(clientUpdatedAt)
   const [row] = await db
     .insert(recurringRules)
-    .values({ id, userId, ...values, updatedAt: clientUpdatedAt })
+    .values({ id, userId, ...values, ...stamps })
     .onConflictDoUpdate({
       target: recurringRules.id,
-      set: { ...values, updatedAt: clientUpdatedAt },
-      setWhere: sql`${recurringRules.userId} = ${userId} and ${recurringRules.updatedAt} < ${clientUpdatedAt}`,
+      set: { ...values, ...stamps },
+      setWhere: and(eq(recurringRules.userId, userId), lt(recurringRules.editedAt, stamps.editedAt)),
     })
     .returning();
 
-  revalidateTag("vault-module-recurring-rules", "max");
+  invalidateUserData(userId, "rules");
   return row;
 }

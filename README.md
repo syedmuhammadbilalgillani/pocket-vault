@@ -1,36 +1,31 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Pocket Vault
 
-## Getting Started
+Password vault and expense tracker. Next.js 16.5 (Cache Components), Postgres on Neon, Drizzle.
 
-First, run the development server:
+## Setup
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
+pnpm install
+cp .env.example .env   # then fill it in
+pnpm db:migrate
 pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Production also needs `RESEND_API_KEY` and `EMAIL_FROM` for sign-up and password-reset email.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Checks
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+pnpm test
+pnpm lint
+pnpm build
+```
 
-## Learn More
+## Caching
 
-To learn more about Next.js, take a look at the following resources:
+Database reads are cached per user with `use cache` (see `lib/cache.ts`), and writes expire the
+matching tags. Vault items are never cached. Never invalidate during a render.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+The cache is in memory on each server instance. With several instances, and a host that doesn't
+share tag invalidations between them, another instance can show older data until its entry
+refreshes (it revalidates after 60 seconds and expires after an hour).

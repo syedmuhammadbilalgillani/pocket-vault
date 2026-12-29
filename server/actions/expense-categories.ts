@@ -2,8 +2,6 @@
 
 import { z } from "zod"
 
-import { revalidatePath } from "next/cache"
-
 import { requireUser } from "@/lib/auth/require-user"
 import {
   getOrCreateExpenseCategory,
@@ -37,8 +35,6 @@ export async function createExpenseCategory(
 export async function deleteExpenseCategoryAction(id: string) {
   const user = await requireUser()
   await deleteExpenseCategory(user.id, id)
-  revalidatePath("/budgets")
-  revalidatePath("/expenses")
 }
 
 export type DeleteAllCategoriesState = { status: "idle" | "error" | "success"; message?: string }
@@ -59,7 +55,5 @@ export async function deleteAllExpenseCategoriesAction(
   }
 
   await deleteAllExpenseCategories(user.id)
-  revalidatePath("/budgets")
-  revalidatePath("/expenses")
   return { status: "success" }
 }

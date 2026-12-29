@@ -1,6 +1,5 @@
 "use server"
 
-import { revalidatePath } from "next/cache"
 import { z } from "zod"
 
 import { requireUser } from "@/lib/auth/require-user"
@@ -12,7 +11,7 @@ import {
   deleteFinancialAccount as deleteFinancialAccountRow,
   getFinancialAccount,
 } from "@/server/repositories/financial-accounts"
-import { insertTransaction } from "@/server/repositories/transactions"
+import { insertTransactions } from "@/server/repositories/transactions"
 
 const accountSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(100),
@@ -43,7 +42,6 @@ export async function createFinancialAccount(
     openingBalanceMinor: parseAmountToMinor(parsed.data.openingBalance || "0") ?? 0,
   })
 
-  revalidatePath("/settings/accounts")
   return { status: "success" }
 }
 
@@ -59,20 +57,17 @@ export async function updateFinancialAccount(
   const updated = await updateFinancialAccountRow(user.id, id, { name })
   if (!updated) return { status: "error", message: "Account not found" }
 
-  revalidatePath("/settings/accounts")
   return { status: "success" }
 }
 
 export async function archiveFinancialAccountAction(id: string) {
   const user = await requireUser()
   await archiveFinancialAccount(user.id, id)
-  revalidatePath("/settings/accounts")
 }
 
 export async function deleteFinancialAccountAction(id: string) {
   const user = await requireUser()
   await deleteFinancialAccountRow(user.id, id)
-  revalidatePath("/settings/accounts")
 }
 
 const transferSchema = z.object({
@@ -124,28 +119,17 @@ export async function transferBetweenAccounts(
   const amountMinor = parseAmountToMinor(parsed.data.amount)!
   const description = `Transfer: ${fromAccount.name} → ${toAccount.name}`
 
-  await Promise.all([
-    insertTransaction(user.id, {
-      type: "transfer",
-      amountMinor: -amountMinor,
-      accountId: fromAccount.id,
-      description,
-      transactionDate: parsed.data.transactionDate,
-      paymentMethod: "other",
-      notes: parsed.data.notes || null,
-    }),
-    insertTransaction(user.id, {
-      type: "transfer",
-      amountMinor,
-      accountId: toAccount.id,
-      description,
-      transactionDate: parsed.data.transactionDate,
-      paymentMethod: "other",
-      notes: parsed.data.notes || null,
-    }),
+  const transfer = {
+    type: "transfer" as const,
+    description,
+    transactionDate: parsed.data.transactionDate,
+    paymentMethod: "other" as const,
+    notes: parsed.data.notes || null,
+  }
+  await insertTransactions(user.id, [
+    { ...transfer, amountMinor: -amountMinor, accountId: fromAccount.id },
+    { ...transfer, amountMinor, accountId: toAccount.id },
   ])
 
-  revalidatePath("/settings/accounts")
-  revalidatePath("/expenses")
   return { status: "success" }
 }

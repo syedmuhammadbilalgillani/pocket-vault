@@ -1,34 +1,42 @@
-import { addDays, addMonths, addWeeks, addYears } from "date-fns"
+import { addDays, addWeeks } from "date-fns"
 
 export type RecurrenceFrequency = "daily" | "weekly" | "monthly" | "quarterly" | "yearly" | "custom"
 
-// Occurrence math runs in UTC calendar terms (whatever timezone `from` is
-// already in), not per-user local time. The `users` table has a timezone
-// column, but wiring occurrence generation through it is deferred — see
-// memory: pocket-vault-deferred-phase2. This is a known simplification,
-// not an oversight: it means a rule due "at midnight" can land a day off
-// for a user far from UTC.
+// Month arithmetic in UTC, clamped to the target month's length. `anchorDay` is
+// the day the rule was set for, so Jan 31 -> Feb 28 -> Mar 31 doesn't drift.
+function addMonthsUtc(from: Date, months: number, anchorDay: number): Date {
+  const next = new Date(from)
+  next.setUTCDate(1)
+  next.setUTCMonth(next.getUTCMonth() + months)
+  const lastDay = new Date(Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 0)).getUTCDate()
+  next.setUTCDate(Math.min(anchorDay, lastDay))
+  return next
+}
+
+// Occurrence math runs in UTC calendar terms, not per-user local time; the
+// `users.timezone` column is not wired into generation yet.
 //
 // "custom" has no separate unit column in the schema, so it's treated as
-// "every `interval` days" — the simplest reading of an otherwise-unspecified
-// custom cadence.
-export function computeNextOccurrence(from: Date, frequency: RecurrenceFrequency, interval: number): Date {
+// "every `interval` days".
+export function computeNextOccurrence(
+  from: Date,
+  frequency: RecurrenceFrequency,
+  interval: number,
+  anchorDay: number = from.getUTCDate(),
+): Date {
   const n = Math.max(1, interval)
 
   switch (frequency) {
     case "daily":
+    case "custom":
       return addDays(from, n)
     case "weekly":
       return addWeeks(from, n)
     case "monthly":
-      // date-fns clamps day-of-month at the target month's length, e.g.
-      // Jan 31 + 1 month -> Feb 28 (Feb 29 in a leap year), not Mar 3.
-      return addMonths(from, n)
+      return addMonthsUtc(from, n, anchorDay)
     case "quarterly":
-      return addMonths(from, n * 3)
+      return addMonthsUtc(from, n * 3, anchorDay)
     case "yearly":
-      return addYears(from, n)
-    case "custom":
-      return addDays(from, n)
+      return addMonthsUtc(from, n * 12, anchorDay)
   }
 }

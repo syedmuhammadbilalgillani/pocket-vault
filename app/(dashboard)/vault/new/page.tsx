@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { requireUser } from "@/lib/auth/require-user";
-import { ensureDefaultVaultCategories } from "@/server/repositories/vault-categories";
+import { listVaultCategories } from "@/server/repositories/vault-categories";
 import { VaultItemForm } from "@/components/vault/vault-item-form";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -19,6 +19,6 @@ export default function NewVaultItemPage() {
 
 async function NewVaultItemContent() {
   const user = await requireUser();
-  const categories = await ensureDefaultVaultCategories(user.id);
+  const categories = await listVaultCategories(user.id);
   return <VaultItemForm categories={categories} />;
 }

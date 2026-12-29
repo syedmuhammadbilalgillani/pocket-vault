@@ -20,6 +20,7 @@ import {
 import { upsertVaultCategoryFromSync } from "@/server/repositories/vault-categories"
 import { deleteRecurringRule, upsertRecurringRuleFromSync } from "@/server/repositories/recurring-rules"
 import { markNotificationRead } from "@/server/repositories/notifications"
+import { NotOwnedError } from "@/server/repositories/ownership"
 import { corsPreflight, withCors } from "@/lib/cors"
 
 export function OPTIONS() {
@@ -138,7 +139,7 @@ const budgetDataSchema = z.object({
   month: z.number().int().min(1).max(12),
   year: z.number().int().min(2000).max(2100),
   limitMinor: z.number().int(),
-  currency: z.string().length(3).optional().default("USD"),
+  currency: z.string().length(3).optional().default("PKR"),
   alertThresholdPercent: z.number().int().min(1).max(100).optional().default(80),
   rolloverEnabled: z.boolean().optional().default(false),
 })
@@ -272,12 +273,15 @@ async function applyOperation(userId: string, op: Operation): Promise<ApplyResul
       }
     }
   } catch (error) {
-    return {
-      id: op.id,
-      table: op.table,
-      status: "error",
-      error: error instanceof Error ? error.message : String(error),
-    }
+    // Database errors can name tables and constraints, so only known causes are echoed.
+    const message =
+      error instanceof NotOwnedError
+        ? error.message
+        : error instanceof z.ZodError
+          ? "Invalid data"
+          : "Could not apply this change"
+    console.error("[sync/push] operation failed", op.table, op.id, error)
+    return { id: op.id, table: op.table, status: "error", error: message }
   }
 }
 
@@ -307,7 +311,7 @@ export async function POST(request: NextRequest) {
     console.error("[sync/push] failed", error)
     return withCors(
       NextResponse.json(
-        { error: error instanceof Error ? error.message : "Internal error" },
+        { error: "Internal error" },
         { status: 500 },
       ),
     )

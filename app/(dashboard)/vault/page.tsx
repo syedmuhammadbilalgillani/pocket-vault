@@ -4,7 +4,7 @@ import { KeyRound, Plus, Star, Trash2 } from "lucide-react"
 
 import { requireUser } from "@/lib/auth/require-user"
 import { listVaultItems } from "@/server/repositories/vault-items"
-import { ensureDefaultVaultCategories } from "@/server/repositories/vault-categories"
+import { listVaultCategories } from "@/server/repositories/vault-categories"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -62,7 +62,7 @@ async function VaultContent({ searchParams }: { searchParams: Promise<{ q?: stri
 
   const [items, categories] = await Promise.all([
     listVaultItems(user.id, { search: q }),
-    ensureDefaultVaultCategories(user.id),
+    listVaultCategories(user.id),
   ])
   const categoryNameById = new Map(categories.map((c) => [c.id, c.name]))
 

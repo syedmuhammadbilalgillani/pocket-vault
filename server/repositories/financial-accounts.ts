@@ -1,24 +1,24 @@
 import "server-only"
-import { and, eq, gt, isNull, or, sql } from "drizzle-orm"
-import { unstable_cache, revalidateTag } from "next/cache"
+import { and, eq, gt, isNull, or, sql, lt } from "drizzle-orm"
+import { cacheUserData, invalidateUserData } from "@/lib/cache"
+import { localEdit, syncedEdit, toWire } from "@/lib/database/edit-stamps"
 
 import { db } from "@/lib/database/connection"
 import { financialAccounts, transactions } from "@/lib/database/schema"
 
-export const listFinancialAccounts = unstable_cache(
-  async (userId: string, includeArchived = false) => {
-    const conditions = [eq(financialAccounts.userId, userId), isNull(financialAccounts.deletedAt)]
-    if (!includeArchived) conditions.push(eq(financialAccounts.isArchived, false))
+export async function listFinancialAccounts(userId: string, includeArchived = false) {
+  "use cache"
+  cacheUserData(userId, "accounts")
 
-    return db
-      .select()
-      .from(financialAccounts)
-      .where(and(...conditions))
-      .orderBy(financialAccounts.name)
-  },
-  ["listFinancialAccounts"],
-  { tags: ["vault-module-financial-accounts"] },
-)
+  const conditions = [eq(financialAccounts.userId, userId), isNull(financialAccounts.deletedAt)]
+  if (!includeArchived) conditions.push(eq(financialAccounts.isArchived, false))
+
+  return db
+    .select()
+    .from(financialAccounts)
+    .where(and(...conditions))
+    .orderBy(financialAccounts.name)
+}
 
 export async function getFinancialAccount(userId: string, id: string) {
   const [row] = await db
@@ -44,7 +44,7 @@ export async function insertFinancialAccount(
     .values({ userId, ...values })
     .returning()
 
-  revalidateTag("vault-module-financial-accounts", "max")
+  invalidateUserData(userId, "accounts");
   return row
 }
 
@@ -55,11 +55,11 @@ export async function updateFinancialAccountRow(
 ) {
   const [row] = await db
     .update(financialAccounts)
-    .set({ ...values, updatedAt: new Date() })
+    .set({ ...values, ...localEdit() })
     .where(and(eq(financialAccounts.id, id), eq(financialAccounts.userId, userId)))
     .returning()
 
-  revalidateTag("vault-module-financial-accounts", "max")
+  invalidateUserData(userId, "accounts");
   return row ?? null
 }
 
@@ -77,10 +77,10 @@ export async function archiveFinancialAccount(userId: string, id: string) {
 export async function deleteFinancialAccount(userId: string, id: string) {
   await db
     .update(financialAccounts)
-    .set({ deletedAt: new Date() })
+    .set({ deletedAt: new Date(), ...localEdit() })
     .where(and(eq(financialAccounts.id, id), eq(financialAccounts.userId, userId)))
 
-  revalidateTag("vault-module-financial-accounts", "max")
+  invalidateUserData(userId, "accounts");
 }
 
 // Running balance, not just this month's — openingBalanceMinor plus every
@@ -89,6 +89,9 @@ export async function deleteFinancialAccount(userId: string, id: string) {
 // is two linked rows — a negative amountMinor on the source account and a
 // positive one on the destination account, both type "transfer").
 export async function getAccountBalance(userId: string, accountId: string) {
+  "use cache"
+  cacheUserData(userId, "accounts", "transactions")
+
   const [row] = await db
     .select({
       credits: sql<string>`coalesce(sum(case when ${transactions.type} in ('income', 'refund') then ${transactions.amountMinor} else 0 end), 0)`,
@@ -126,7 +129,7 @@ export async function getAccountBalance(userId: string, accountId: string) {
 // so the client can tombstone them locally instead of them just vanishing
 // server-side with no trace.
 export async function listFinancialAccountsChangedSince(userId: string, since: Date) {
-  return db
+  const rows = await db
     .select()
     .from(financialAccounts)
     .where(
@@ -135,6 +138,8 @@ export async function listFinancialAccountsChangedSince(userId: string, since: D
         or(gt(financialAccounts.updatedAt, since), gt(financialAccounts.deletedAt, since)),
       ),
     )
+
+  return rows.map(toWire)
 }
 
 // Applies a client-originated mutation keyed by the client-generated UUID.
@@ -148,16 +153,17 @@ export async function upsertFinancialAccountFromSync(
   values: Omit<typeof financialAccounts.$inferInsert, "id" | "userId">,
   clientUpdatedAt: Date,
 ) {
+  const stamps = syncedEdit(clientUpdatedAt)
   const [row] = await db
     .insert(financialAccounts)
-    .values({ id, userId, ...values, updatedAt: clientUpdatedAt })
+    .values({ id, userId, ...values, ...stamps })
     .onConflictDoUpdate({
       target: financialAccounts.id,
-      set: { ...values, updatedAt: clientUpdatedAt },
-      setWhere: sql`${financialAccounts.userId} = ${userId} and ${financialAccounts.updatedAt} < ${clientUpdatedAt}`,
+      set: { ...values, ...stamps },
+      setWhere: and(eq(financialAccounts.userId, userId), lt(financialAccounts.editedAt, stamps.editedAt)),
     })
     .returning()
 
-  revalidateTag("vault-module-financial-accounts", "max")
+  invalidateUserData(userId, "accounts");
   return row
 }

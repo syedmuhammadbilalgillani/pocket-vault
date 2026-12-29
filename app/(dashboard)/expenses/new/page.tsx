@@ -1,6 +1,6 @@
 import { Suspense } from "react"
 import { requireUser } from "@/lib/auth/require-user"
-import { ensureDefaultExpenseCategories } from "@/server/repositories/expense-categories"
+import { listExpenseCategories } from "@/server/repositories/expense-categories"
 import { listFinancialAccounts } from "@/server/repositories/financial-accounts"
 import { TransactionForm } from "@/components/expenses/transaction-form"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -19,7 +19,7 @@ export default function NewTransactionPage() {
 async function NewTransactionContent() {
   const user = await requireUser()
   const [categories, accounts] = await Promise.all([
-    ensureDefaultExpenseCategories(user.id),
+    listExpenseCategories(user.id),
     listFinancialAccounts(user.id),
   ])
   return <TransactionForm categories={categories} accounts={accounts} />

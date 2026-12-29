@@ -5,15 +5,9 @@ import { requireUser } from "@/lib/auth/require-user"
 import { verifyExportToken } from "@/lib/auth/export-token"
 import { listTransactions } from "@/server/repositories/transactions"
 import { listExpenseCategories } from "@/server/repositories/expense-categories"
+import { csvEscape } from "@/lib/csv"
 import { minorToAmountString } from "@/lib/money"
 import { logAuditEvent } from "@/lib/auth/audit"
-
-function csvEscape(value: string): string {
-  if (/[",\n]/.test(value)) {
-    return `"${value.replace(/"/g, '""')}"`
-  }
-  return value
-}
 
 export async function GET(request: NextRequest) {
   const user = await requireUser()

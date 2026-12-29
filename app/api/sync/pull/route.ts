@@ -83,7 +83,7 @@ export async function GET(request: NextRequest) {
     console.error("[sync/pull] failed", error)
     return withCors(
       NextResponse.json(
-        { error: error instanceof Error ? error.message : "Internal error" },
+        { error: "Internal error" },
         { status: 500 },
       ),
     )

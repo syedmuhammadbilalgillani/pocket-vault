@@ -4,6 +4,7 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { ShieldCheck } from "lucide-react"
 
+import { SignOutButton } from "@/components/auth/sign-out-button"
 import { allNavItems } from "@/lib/nav-items"
 import {
   Sidebar,
@@ -55,7 +56,9 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
-      <SidebarFooter />
+      <SidebarFooter>
+        <SignOutButton className="w-full justify-start" />
+      </SidebarFooter>
     </Sidebar>
   )
 }

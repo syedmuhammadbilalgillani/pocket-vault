@@ -49,6 +49,8 @@ export function PasswordConfirmExportButton({
     }
 
     const separator = baseUrl.includes("?") ? "&" : "?"
+    // A file download from an API route, not a page navigation.
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
     window.location.href = `${baseUrl}${separator}token=${encodeURIComponent(result.token)}`
     setOpen(false)
     setPassword("")

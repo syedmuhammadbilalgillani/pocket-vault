@@ -15,7 +15,7 @@ import {
   listTransactions,
   getMonthlyTotals,
 } from "@/server/repositories/transactions";
-import { ensureDefaultExpenseCategories } from "@/server/repositories/expense-categories";
+import { listExpenseCategories } from "@/server/repositories/expense-categories";
 import { formatMinor } from "@/lib/money";
 import { Button } from "@/components/ui/button";
 import {
@@ -99,7 +99,7 @@ async function ExpensesContent({
   const [transactions, totals, categories] = await Promise.all([
     listTransactions(user.id, { monthStart, monthEnd, categoryId }),
     getMonthlyTotals(user.id, monthStart, monthEnd),
-    ensureDefaultExpenseCategories(user.id),
+    listExpenseCategories(user.id),
   ]);
   const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
 

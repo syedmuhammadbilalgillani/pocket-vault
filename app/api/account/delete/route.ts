@@ -4,6 +4,7 @@ import { z } from "zod"
 
 import { requireBearerUser } from "@/lib/auth/require-bearer-user"
 import { verifyCurrentPassword } from "@/lib/auth/reauth"
+import { checkRateLimit, RATE_LIMITS } from "@/lib/auth/rate-limit"
 import { logAuditEvent } from "@/lib/auth/audit"
 import { db } from "@/lib/database/connection"
 import { users } from "@/lib/database/schema"
@@ -38,6 +39,10 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    if (!(await checkRateLimit(`delete-reauth:${auth.userId}`, RATE_LIMITS.reauthPerAccount)).allowed) {
+      return withCors(NextResponse.json({ error: "Too many attempts. Try again later." }, { status: 429 }))
+    }
+
     const valid = await verifyCurrentPassword(auth.userId, parsed.data.password)
     if (!valid) {
       await logAuditEvent({ userId: auth.userId, eventType: "account.deletion_reauth_failed" })
@@ -52,7 +57,7 @@ export async function POST(request: NextRequest) {
     console.error("[account/delete] failed", error)
     return withCors(
       NextResponse.json(
-        { error: error instanceof Error ? error.message : "Internal error" },
+        { error: "Internal error" },
         { status: 500 },
       ),
     )

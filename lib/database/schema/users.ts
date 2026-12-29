@@ -10,7 +10,7 @@ export const users = pgTable("users", {
   avatarUrl: text("avatar_url"),
   // Argon2id hash only — never a recoverable/reversible value. See roadmap 7.1.
   passwordHash: text("password_hash").notNull(),
-  preferredCurrency: varchar("preferred_currency", { length: 3 }).notNull().default("USD"),
+  preferredCurrency: varchar("preferred_currency", { length: 3 }).notNull().default("PKR"),
   locale: varchar("locale", { length: 10 }).notNull().default("en"),
   timezone: text("timezone").notNull().default("UTC"),
   theme: themePreferenceEnum("theme").notNull().default("system"),

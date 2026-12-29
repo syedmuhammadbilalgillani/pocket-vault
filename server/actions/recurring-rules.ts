@@ -1,6 +1,5 @@
 "use server";
 
-import { revalidatePath, revalidateTag } from "next/cache";
 import { z } from "zod";
 
 import { requireUser } from "@/lib/auth/require-user";
@@ -9,7 +8,7 @@ import {
   insertRecurringRule,
   updateRecurringRule,
   deleteRecurringRule as deleteRecurringRuleRow,
-  getRecurringRule,
+  findRecurringRule,
 } from "@/server/repositories/recurring-rules";
 
 const ruleSchema = z.object({
@@ -82,8 +81,6 @@ export async function createRecurringRule(
     isActive: true,
   });
 
-  revalidateTag("vault-module-recurring-rules", "max");
-  revalidatePath("/subscriptions");
   return { status: "success" };
 }
 
@@ -116,24 +113,18 @@ export async function updateRecurringRuleAction(
 
   if (!updated) return { status: "error", message: "Recurring rule not found" };
 
-  revalidateTag("vault-module-recurring-rules", "max");
-  revalidatePath("/subscriptions");
   return { status: "success" };
 }
 
 export async function togglePauseRecurringRule(id: string) {
   const user = await requireUser();
-  const rule = await getRecurringRule(user.id, id);
+  const rule = await findRecurringRule(user.id, id);
   if (!rule) throw new Error("Recurring rule not found");
 
   await updateRecurringRule(user.id, id, { isActive: !rule.isActive });
-  revalidateTag("vault-module-recurring-rules", "max");
-  revalidatePath("/subscriptions");
 }
 
 export async function deleteRecurringRule(id: string) {
   const user = await requireUser();
   await deleteRecurringRuleRow(user.id, id);
-  revalidateTag("vault-module-recurring-rules", "max");
-  revalidatePath("/subscriptions");
 }

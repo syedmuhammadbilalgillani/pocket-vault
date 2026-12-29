@@ -1,7 +1,8 @@
 import "server-only"
-import { and, eq } from "drizzle-orm"
+import { and, eq, isNull } from "drizzle-orm"
 import { differenceInCalendarDays } from "date-fns"
 
+import { invalidateUserData } from "@/lib/cache"
 import { db } from "@/lib/database/connection"
 import { transactions, recurringRules } from "@/lib/database/schema"
 import { getDueRecurringRules, updateRecurringRule } from "@/server/repositories/recurring-rules"
@@ -58,6 +59,8 @@ export async function generateDueTransactions(asOf: Date): Promise<GenerationRes
           recurringRuleId: rule.id,
         })
 
+        invalidateUserData(rule.userId, "transactions")
+
         await insertNotification(rule.userId, {
           type: "upcoming_recurring_payment",
           title: rule.description ? `${rule.description} recorded` : "Recurring transaction recorded",
@@ -67,7 +70,12 @@ export async function generateDueTransactions(asOf: Date): Promise<GenerationRes
         result.generated++
       }
 
-      const nextRunAt = computeNextOccurrence(rule.nextRunAt, rule.frequency, rule.interval)
+      const nextRunAt = computeNextOccurrence(
+        rule.nextRunAt,
+        rule.frequency,
+        rule.interval,
+        Number(rule.startDate.slice(8, 10)),
+      )
       const pastEndDate = rule.endDate ? nextRunAt.toISOString().slice(0, 10) > rule.endDate : false
 
       await updateRecurringRule(rule.userId, rule.id, {
@@ -90,7 +98,7 @@ async function sendUpcomingReminders(asOf: Date): Promise<number> {
   const upcoming = await db
     .select()
     .from(recurringRules)
-    .where(eq(recurringRules.isActive, true))
+    .where(and(eq(recurringRules.isActive, true), isNull(recurringRules.deletedAt)))
 
   for (const rule of upcoming) {
     const daysUntilDue = differenceInCalendarDays(rule.nextRunAt, asOf)

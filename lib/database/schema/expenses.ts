@@ -26,6 +26,7 @@ export const expenseCategories = pgTable(
     isSystem: boolean("is_system").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    editedAt: timestamp("edited_at", { withTimezone: true }).notNull().defaultNow(),
     // Soft-delete, added for the native-app sync engine: a hard DELETE leaves
     // no trace for /api/sync/pull to tell other devices "this was removed."
     // See server/repositories/expense-categories.ts for the read-side filter.
@@ -43,12 +44,13 @@ export const financialAccounts = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     type: financialAccountTypeEnum("type").notNull(),
-    currency: varchar("currency", { length: 3 }).notNull().default("USD"),
+    currency: varchar("currency", { length: 3 }).notNull().default("PKR"),
     // Stored as an integer minor unit (e.g. cents), never a float. See roadmap 8.6.
     openingBalanceMinor: integer("opening_balance_minor").notNull().default(0),
     isArchived: boolean("is_archived").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    editedAt: timestamp("edited_at", { withTimezone: true }).notNull().defaultNow(),
     // Soft-delete, added for the native-app sync engine — see the matching
     // comment on expenseCategories above. Independent of isArchived, which
     // is a deliberate hide-but-keep state, not a deletion.
@@ -67,7 +69,7 @@ export const transactions = pgTable(
     type: transactionTypeEnum("type").notNull(),
     // Integer minor units, e.g. cents — never store money as a float.
     amountMinor: integer("amount_minor").notNull(),
-    currency: varchar("currency", { length: 3 }).notNull().default("USD"),
+    currency: varchar("currency", { length: 3 }).notNull().default("PKR"),
     categoryId: uuid("category_id").references(() => expenseCategories.id, {
       onDelete: "set null",
     }),
@@ -86,6 +88,7 @@ export const transactions = pgTable(
     }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    editedAt: timestamp("edited_at", { withTimezone: true }).notNull().defaultNow(),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
   },
   (table) => [

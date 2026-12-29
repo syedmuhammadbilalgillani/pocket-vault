@@ -1,5 +1,5 @@
 import { randomBytes, createHash } from "node:crypto"
-import { and, eq, isNull } from "drizzle-orm"
+import { and, eq, gt, isNull } from "drizzle-orm"
 
 import { db } from "@/lib/database/connection"
 import { verificationTokens } from "@/lib/database/schema"
@@ -34,27 +34,19 @@ export async function consumeVerificationToken(
   token: string,
   type: "email_verification" | "password_reset",
 ) {
-  const tokenHash = hashToken(token)
-
+  // One conditional UPDATE, so two requests can't both consume the same token.
   const [record] = await db
-    .select()
-    .from(verificationTokens)
-    .where(
-      and(
-        eq(verificationTokens.tokenHash, tokenHash),
-        eq(verificationTokens.type, type),
-        isNull(verificationTokens.consumedAt),
-      ),
-    )
-    .limit(1)
-
-  if (!record) return null
-  if (record.expiresAt.getTime() < Date.now()) return null
-
-  await db
     .update(verificationTokens)
     .set({ consumedAt: new Date() })
-    .where(eq(verificationTokens.id, record.id))
+    .where(
+      and(
+        eq(verificationTokens.tokenHash, hashToken(token)),
+        eq(verificationTokens.type, type),
+        isNull(verificationTokens.consumedAt),
+        gt(verificationTokens.expiresAt, new Date()),
+      ),
+    )
+    .returning({ userId: verificationTokens.userId })
 
-  return record.userId
+  return record?.userId ?? null
 }

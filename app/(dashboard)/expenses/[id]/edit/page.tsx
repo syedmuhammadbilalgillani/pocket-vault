@@ -39,7 +39,7 @@ async function EditTransactionContent({ params }: { params: Promise<{ id: string
       transactionId={transaction.id}
       defaultValues={{
         type: transaction.type,
-        amount: minorToAmountString(transaction.amountMinor),
+        amount: minorToAmountString(Math.abs(transaction.amountMinor)),
         categoryId: transaction.categoryId,
         accountId: transaction.accountId,
         merchant: transaction.merchant,

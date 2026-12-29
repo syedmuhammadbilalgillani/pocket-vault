@@ -24,6 +24,12 @@ const nextConfig: NextConfig = {
   // shared static response — that combination caused a real bug earlier
   // in this project and must not be reintroduced.
   cacheComponents: true,
+  // Lifetime of per-user database reads (see lib/cache.ts). Writes expire their
+  // tags immediately; the short revalidate covers writes made by other server
+  // instances or directly in the database.
+  cacheLife: {
+    userData: { stale: 30, revalidate: 60, expire: 3600 },
+  },
   async headers() {
     return [
       {

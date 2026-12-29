@@ -6,6 +6,8 @@ import { users } from "@/lib/database/schema"
 import { verifyPassword } from "@/lib/auth/password"
 import { checkRateLimit, RATE_LIMITS } from "@/lib/auth/rate-limit"
 import { logAuditEvent } from "@/lib/auth/audit"
+import { seedDefaultExpenseCategories } from "@/server/repositories/expense-categories"
+import { seedDefaultVaultCategories } from "@/server/repositories/vault-categories"
 
 // Shared by both the cookie-based web login (auth.ts's Credentials
 // authorize()) and the token-based native login
@@ -35,8 +37,8 @@ export async function authenticateWithPassword(
   const ipRateLimitKey = `login-ip:${ip ?? "unknown"}`
 
   if (
-    !checkRateLimit(rateLimitKey, RATE_LIMITS.loginPerAccount).allowed ||
-    !checkRateLimit(ipRateLimitKey, RATE_LIMITS.loginPerIp).allowed
+    !(await checkRateLimit(rateLimitKey, RATE_LIMITS.loginPerAccount)).allowed ||
+    !(await checkRateLimit(ipRateLimitKey, RATE_LIMITS.loginPerIp)).allowed
   ) {
     await logAuditEvent({
       eventType: "login.rate_limited",
@@ -64,6 +66,8 @@ export async function authenticateWithPassword(
     await logAuditEvent({ userId: user.id, eventType: "login.unverified_email", ipAddressMasked: ip })
     return { ok: false, reason: "email_not_verified" }
   }
+
+  await Promise.all([seedDefaultExpenseCategories(user.id), seedDefaultVaultCategories(user.id)])
 
   return { ok: true, user: { id: user.id, email: user.email, displayName: user.displayName } }
 }

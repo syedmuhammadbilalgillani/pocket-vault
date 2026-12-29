@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm"
 
 import { requireUser } from "@/lib/auth/require-user"
 import { verifyCurrentPassword } from "@/lib/auth/reauth"
+import { checkRateLimit, RATE_LIMITS } from "@/lib/auth/rate-limit"
 import { logAuditEvent } from "@/lib/auth/audit"
 import { db } from "@/lib/database/connection"
 import { users } from "@/lib/database/schema"
@@ -31,6 +32,10 @@ export async function deleteAccount(
 
   if (confirmation !== "DELETE") {
     return { status: "error", message: 'Type "DELETE" to confirm.' }
+  }
+
+  if (!(await checkRateLimit(`delete-reauth:${user.id}`, RATE_LIMITS.reauthPerAccount)).allowed) {
+    return { status: "error", message: "Too many attempts. Try again later." }
   }
 
   const valid = await verifyCurrentPassword(user.id, password)

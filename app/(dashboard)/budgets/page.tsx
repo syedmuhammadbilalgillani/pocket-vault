@@ -11,7 +11,7 @@ import {
 import { ChevronLeft, ChevronRight, PiggyBank } from "lucide-react";
 
 import { requireUser } from "@/lib/auth/require-user";
-import { ensureDefaultExpenseCategories } from "@/server/repositories/expense-categories";
+import { listExpenseCategories } from "@/server/repositories/expense-categories";
 import { getTotalBudget, listBudgets } from "@/server/repositories/budgets";
 import { getBudgetUsage } from "@/server/services/budget-usage";
 import { formatMinor } from "@/lib/money";
@@ -91,7 +91,7 @@ async function BudgetsContent({
   const nextMonth = format(addMonths(current, 1), "yyyy-MM");
 
   const [categories, allBudgets, usage, totalBudget] = await Promise.all([
-    ensureDefaultExpenseCategories(user.id),
+    listExpenseCategories(user.id),
     listBudgets(user.id, month, year),
     getBudgetUsage(user.id, month, year, monthStart, monthEnd),
     getTotalBudget(user.id, month, year),

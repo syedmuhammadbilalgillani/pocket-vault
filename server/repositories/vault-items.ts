@@ -1,120 +1,94 @@
 import "server-only";
-import {
-  and,
-  count,
-  desc,
-  eq,
-  gt,
-  ilike,
-  isNull,
-  isNotNull,
-  lt,
-  or,
-  sql,
-} from "drizzle-orm";
-import { unstable_cache, revalidateTag } from "next/cache";
+import { and, count, desc, eq, gt, ilike, isNull, isNotNull, lt, or } from "drizzle-orm"
+import { cacheUserData, invalidateUserData } from "@/lib/cache";
+import { localEdit, syncedEdit } from "@/lib/database/edit-stamps";
+import { assertOwnsReferences } from "@/server/repositories/ownership";
 
 import { db } from "@/lib/database/connection";
 import { vaultItems } from "@/lib/database/schema";
 import { encryptVaultItem, decryptVaultItem, type VaultItemPlaintext } from "@/lib/crypto/vault-item-crypto";
 
-export const countVaultItems = unstable_cache(
-  async (userId: string) => {
-    const [row] = await db
-      .select({ count: count() })
-      .from(vaultItems)
-      .where(and(eq(vaultItems.userId, userId), isNull(vaultItems.deletedAt)));
-    return row?.count ?? 0;
-  },
-  ["countVaultItems"],
-  {
-    tags: ["vault-module-vault-items"],
-  },
-);
+export async function countVaultItems(userId: string) {
+  "use cache";
+  cacheUserData(userId, "vault-items");
 
+  const [row] = await db
+    .select({ count: count() })
+    .from(vaultItems)
+    .where(and(eq(vaultItems.userId, userId), isNull(vaultItems.deletedAt)));
+  return row?.count ?? 0;
+}
+
+// Item rows are deliberately never cached: a stale read could show an old
+// password, or write it back on the next save.
+//
 // Every query here is scoped by userId — this is the enforcement point for
 // "the requested record belongs to the authenticated user" (roadmap 7.3).
 // Callers must always pass the userId from requireUser(), never a userId
 // read from client input.
 
-export const listVaultItems = unstable_cache(
-  async (userId: string, opts?: { search?: string; categoryId?: string }) => {
-    const conditions = [
-      eq(vaultItems.userId, userId),
-      isNull(vaultItems.deletedAt),
-    ];
+export async function listVaultItems(userId: string, opts?: { search?: string; categoryId?: string }) {
+  const conditions = [
+    eq(vaultItems.userId, userId),
+    isNull(vaultItems.deletedAt),
+  ];
 
-    if (opts?.categoryId) {
-      conditions.push(eq(vaultItems.categoryId, opts.categoryId));
-    }
+  if (opts?.categoryId) {
+    conditions.push(eq(vaultItems.categoryId, opts.categoryId));
+  }
 
-    if (opts?.search) {
-      conditions.push(ilike(vaultItems.title, `%${opts.search}%`));
-    }
+  if (opts?.search) {
+    conditions.push(ilike(vaultItems.title, `%${opts.search}%`));
+  }
 
-    return db
-      .select()
-      .from(vaultItems)
-      .where(and(...conditions))
-      .orderBy(desc(vaultItems.isFavorite), desc(vaultItems.updatedAt));
-  },
-  ["listVaultItems"],
-  {
-    tags: ["vault-module-vault-items"],
-  },
-);
+  return db
+    .select()
+    .from(vaultItems)
+    .where(and(...conditions))
+    .orderBy(desc(vaultItems.isFavorite), desc(vaultItems.updatedAt));
+}
 
-export const listTrashedVaultItems = unstable_cache(
-  async (userId: string) => {
-    return db
-      .select()
-      .from(vaultItems)
-      .where(
-        and(eq(vaultItems.userId, userId), isNotNull(vaultItems.deletedAt)),
-      )
-      .orderBy(desc(vaultItems.deletedAt));
-  },
-  ["listTrashedVaultItems"],
-  {
-    tags: ["vault-module-vault-items"],
-  },
-);
+export async function listTrashedVaultItems(userId: string) {
+  return db
+    .select()
+    .from(vaultItems)
+    .where(
+      and(eq(vaultItems.userId, userId), isNotNull(vaultItems.deletedAt)),
+    )
+    .orderBy(desc(vaultItems.deletedAt));
+}
 
-export const getVaultItem = unstable_cache(
-  async (userId: string, id: string) => {
-    const [item] = await db
-      .select()
-      .from(vaultItems)
-      .where(
-        and(
-          eq(vaultItems.id, id),
-          eq(vaultItems.userId, userId),
-          isNull(vaultItems.deletedAt),
-        ),
-      )
-      .limit(1);
+export async function getVaultItem(userId: string, id: string) {
+  const [item] = await db
+    .select()
+    .from(vaultItems)
+    .where(
+      and(
+        eq(vaultItems.id, id),
+        eq(vaultItems.userId, userId),
+        isNull(vaultItems.deletedAt),
+      ),
+    )
+    .limit(1);
 
-    return item ?? null;
-  },
-  ["getVaultItem"],
-  {
-    tags: ["vault-module-vault-items"],
-  },
-);
+  return item ?? null;
+}
 
 export async function insertVaultItem(
   userId: string,
   values: Omit<
     typeof vaultItems.$inferInsert,
-    "userId" | "id" | "createdAt" | "updatedAt" | "deletedAt"
+    "userId" | "id" | "createdAt" | "updatedAt" | "editedAt" | "deletedAt"
   >,
 ) {
+  await assertOwnsReferences(userId, { vaultCategoryId: values.categoryId });
+
   const [item] = await db
     .insert(vaultItems)
     .values({ userId, ...values })
     .returning();
 
-  revalidateTag("vault-module-vault-items", "max");
+  invalidateUserData(userId, "vault-items");
   return item;
 }
 
@@ -123,9 +97,11 @@ export async function updateVaultItemRow(
   id: string,
   values: Partial<typeof vaultItems.$inferInsert>,
 ) {
+  await assertOwnsReferences(userId, { vaultCategoryId: values.categoryId });
+
   const [item] = await db
     .update(vaultItems)
-    .set({ ...values, updatedAt: new Date() })
+    .set({ ...values, ...localEdit() })
     .where(
       and(
         eq(vaultItems.id, id),
@@ -135,14 +111,14 @@ export async function updateVaultItemRow(
     )
     .returning();
 
-  revalidateTag("vault-module-vault-items", "max");
+  invalidateUserData(userId, "vault-items");
   return item ?? null;
 }
 
 export async function softDeleteVaultItem(userId: string, id: string) {
   const [item] = await db
     .update(vaultItems)
-    .set({ deletedAt: new Date() })
+    .set({ deletedAt: new Date(), ...localEdit() })
     .where(
       and(
         eq(vaultItems.id, id),
@@ -152,14 +128,14 @@ export async function softDeleteVaultItem(userId: string, id: string) {
     )
     .returning({ id: vaultItems.id });
 
-  revalidateTag("vault-module-vault-items", "max");
+  invalidateUserData(userId, "vault-items");
   return item ?? null;
 }
 
 export async function restoreVaultItem(userId: string, id: string) {
   const [item] = await db
     .update(vaultItems)
-    .set({ deletedAt: null })
+    .set({ deletedAt: null, ...localEdit() })
     .where(
       and(
         eq(vaultItems.id, id),
@@ -169,31 +145,25 @@ export async function restoreVaultItem(userId: string, id: string) {
     )
     .returning({ id: vaultItems.id });
 
-  revalidateTag("vault-module-vault-items", "max");
+  invalidateUserData(userId, "vault-items");
   return item ?? null;
 }
 
-export const getTrashedVaultItem = unstable_cache(
-  async (userId: string, id: string) => {
-    const [item] = await db
-      .select()
-      .from(vaultItems)
-      .where(
-        and(
-          eq(vaultItems.id, id),
-          eq(vaultItems.userId, userId),
-          isNotNull(vaultItems.deletedAt),
-        ),
-      )
-      .limit(1);
+export async function getTrashedVaultItem(userId: string, id: string) {
+  const [item] = await db
+    .select()
+    .from(vaultItems)
+    .where(
+      and(
+        eq(vaultItems.id, id),
+        eq(vaultItems.userId, userId),
+        isNotNull(vaultItems.deletedAt),
+      ),
+    )
+    .limit(1);
 
-    return item ?? null;
-  },
-  ["getTrashedVaultItem"],
-  {
-    tags: ["vault-module-vault-items"],
-  },
-);
+  return item ?? null;
+}
 
 // --- Sync engine support (native-app, Phase 2) ---
 
@@ -225,7 +195,7 @@ export async function listVaultItemsChangedSince(userId: string, since: Date) {
       isFavorite: row.isFavorite,
       passwordChangedAt: row.passwordChangedAt,
       createdAt: row.createdAt,
-      updatedAt: row.updatedAt,
+      updatedAt: row.editedAt,
       deletedAt: row.deletedAt,
       username: plaintext.username ?? null,
       password: plaintext.password ?? null,
@@ -248,8 +218,18 @@ export async function upsertVaultItemFromSync(
   plaintext: VaultItemPlaintext,
   clientUpdatedAt: Date,
 ) {
-  const encrypted = encryptVaultItem(plaintext);
-  const values = { ...fields, ...encrypted, updatedAt: clientUpdatedAt };
+  await assertOwnsReferences(userId, { vaultCategoryId: fields.categoryId });
+
+  // The sync payload has no custom fields, so keep whatever the row already has.
+  const [existing] = await db
+    .select()
+    .from(vaultItems)
+    .where(and(eq(vaultItems.id, id), eq(vaultItems.userId, userId)))
+    .limit(1);
+  const customFields = existing ? decryptVaultItem(existing, ["customFields"]).customFields : undefined;
+
+  const stamps = syncedEdit(clientUpdatedAt);
+  const values = { ...fields, ...encryptVaultItem({ ...plaintext, customFields }), ...stamps };
 
   const [row] = await db
     .insert(vaultItems)
@@ -257,11 +237,11 @@ export async function upsertVaultItemFromSync(
     .onConflictDoUpdate({
       target: vaultItems.id,
       set: values,
-      setWhere: sql`${vaultItems.userId} = ${userId} and ${vaultItems.updatedAt} < ${clientUpdatedAt}`,
+      setWhere: and(eq(vaultItems.userId, userId), lt(vaultItems.editedAt, stamps.editedAt)),
     })
     .returning({ id: vaultItems.id });
 
-  revalidateTag("vault-module-vault-items", "max");
+  invalidateUserData(userId, "vault-items");
   return row;
 }
 
@@ -275,8 +255,10 @@ export async function purgeOldTrashedVaultItems(olderThan: Date) {
     .where(
       and(isNotNull(vaultItems.deletedAt), lt(vaultItems.deletedAt, olderThan)),
     )
-    .returning({ id: vaultItems.id });
+    .returning({ userId: vaultItems.userId });
 
-  revalidateTag("vault-module-vault-items", "max");
+  for (const userId of new Set(deleted.map((row) => row.userId))) {
+    invalidateUserData(userId, "vault-items");
+  }
   return deleted.length;
 }

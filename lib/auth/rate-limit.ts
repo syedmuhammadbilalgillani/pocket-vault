@@ -1,42 +1,32 @@
-// In-memory rate limiter. This is a placeholder that enforces the thresholds
-// from roadmap ADR-004, but it only works correctly on a single server
-// instance and resets on redeploy. Replace with Redis (Upstash) before
-// staging/production per the roadmap's tech stack — see roadmap section 4.
+import "server-only"
+import { lt, sql } from "drizzle-orm"
 
-type Bucket = { count: number; resetAt: number }
+import { db } from "@/lib/database/connection"
+import { rateLimits } from "@/lib/database/schema"
 
-const buckets = new Map<string, Bucket>()
-
-// Sweep occasionally so the map doesn't grow unbounded in a long-lived dev process.
-let lastSweep = Date.now()
-function sweepIfNeeded() {
-  const now = Date.now()
-  if (now - lastSweep < 60_000) return
-  lastSweep = now
-  for (const [key, bucket] of buckets) {
-    if (bucket.resetAt < now) buckets.delete(key)
-  }
-}
-
-export function checkRateLimit(
+// Counted in Postgres so limits survive restarts and apply across instances.
+// One atomic upsert: concurrent attempts can't slip past the limit.
+export async function checkRateLimit(
   key: string,
   { limit, windowMs }: { limit: number; windowMs: number },
-): { allowed: boolean; remaining: number } {
-  sweepIfNeeded()
-  const now = Date.now()
-  const bucket = buckets.get(key)
+): Promise<{ allowed: boolean }> {
+  const [row] = await db
+    .insert(rateLimits)
+    .values({ key, count: 1, resetAt: new Date(Date.now() + windowMs) })
+    .onConflictDoUpdate({
+      target: rateLimits.key,
+      set: {
+        count: sql`case when ${rateLimits.resetAt} < now() then 1 else ${rateLimits.count} + 1 end`,
+        resetAt: sql`case when ${rateLimits.resetAt} < now() then excluded.reset_at else ${rateLimits.resetAt} end`,
+      },
+    })
+    .returning({ count: rateLimits.count })
 
-  if (!bucket || bucket.resetAt < now) {
-    buckets.set(key, { count: 1, resetAt: now + windowMs })
-    return { allowed: true, remaining: limit - 1 }
-  }
+  return { allowed: row.count <= limit }
+}
 
-  if (bucket.count >= limit) {
-    return { allowed: false, remaining: 0 }
-  }
-
-  bucket.count += 1
-  return { allowed: true, remaining: limit - bucket.count }
+export async function purgeExpiredRateLimits() {
+  await db.delete(rateLimits).where(lt(rateLimits.resetAt, new Date()))
 }
 
 // Thresholds from roadmap ADR-004.
@@ -44,5 +34,8 @@ export const RATE_LIMITS = {
   loginPerAccount: { limit: 5, windowMs: 15 * 60 * 1000 },
   loginPerIp: { limit: 20, windowMs: 15 * 60 * 1000 },
   passwordResetPerAccount: { limit: 3, windowMs: 60 * 60 * 1000 },
+  passwordResetPerIp: { limit: 10, windowMs: 60 * 60 * 1000 },
+  verificationEmailPerAccount: { limit: 3, windowMs: 60 * 60 * 1000 },
   registrationPerIp: { limit: 5, windowMs: 60 * 60 * 1000 },
+  reauthPerAccount: { limit: 5, windowMs: 15 * 60 * 1000 },
 } as const

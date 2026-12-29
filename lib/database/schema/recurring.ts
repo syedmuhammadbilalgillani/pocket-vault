@@ -13,7 +13,7 @@ export const recurringRules = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     transactionType: transactionTypeEnum("transaction_type").notNull(),
     amountMinor: integer("amount_minor").notNull(),
-    currency: varchar("currency", { length: 3 }).notNull().default("USD"),
+    currency: varchar("currency", { length: 3 }).notNull().default("PKR"),
     categoryId: uuid("category_id").references(() => expenseCategories.id, {
       onDelete: "set null",
     }),
@@ -26,6 +26,7 @@ export const recurringRules = pgTable(
     isActive: boolean("is_active").notNull().default(true),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    editedAt: timestamp("edited_at", { withTimezone: true }).notNull().defaultNow(),
     // Soft-delete, added for the native-app sync engine — see the matching
     // comment on expenseCategories in lib/database/schema/expenses.ts.
     deletedAt: timestamp("deleted_at", { withTimezone: true }),

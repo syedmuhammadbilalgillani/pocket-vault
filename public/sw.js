@@ -1,14 +1,15 @@
 // Pocket Vault service worker.
 //
-// Caching is intentionally limited to static, non-sensitive assets (the app
-// shell, icons, and built JS/CSS). Anything under /api/ is always fetched
+// Caching is intentionally limited to static, non-sensitive assets (an offline
+// notice, icons, and built JS/CSS). Anything under /api/ is always fetched
 // from the network and never cached — vault and expense data must not be
 // stored in the Cache Storage API. See pocket-vault-roadmap.md section 7.2.
 
-const CACHE_VERSION = "v1"
+// v2 deletes the v1 cache, which had stored signed-in pages.
+const CACHE_VERSION = "v2"
 const STATIC_CACHE = `pocket-vault-static-${CACHE_VERSION}`
 
-const PRECACHE_URLS = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"]
+const PRECACHE_URLS = ["/offline.html", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"]
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -71,15 +72,8 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (request.mode === "navigate") {
-    // Network-first for page navigations, with an offline app-shell fallback.
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          const copy = response.clone()
-          caches.open(STATIC_CACHE).then((cache) => cache.put(request, copy))
-          return response
-        })
-        .catch(() => caches.match(request).then((cached) => cached || caches.match("/"))),
-    )
+    // Pages hold private data, so they are never stored: network only, with a
+    // static notice when offline.
+    event.respondWith(fetch(request).catch(() => caches.match("/offline.html")))
   }
 })

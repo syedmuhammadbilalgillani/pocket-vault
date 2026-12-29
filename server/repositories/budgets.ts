@@ -1,53 +1,53 @@
 import "server-only";
-import { and, eq, gt, gte, isNull, lte, or, sql, sum } from "drizzle-orm";
-import { unstable_cache, revalidateTag } from "next/cache";
+import { and, eq, gt, gte, isNull, lte, or, sum, lt } from "drizzle-orm"
+import { cacheUserData, invalidateUserData } from "@/lib/cache";
+import { localEdit, syncedEdit, toWire } from "@/lib/database/edit-stamps";
+import { assertOwnsReferences } from "@/server/repositories/ownership";
 
 import { db } from "@/lib/database/connection";
 import { budgets, transactions } from "@/lib/database/schema";
 
-export const listBudgets = unstable_cache(
-  async (userId: string, month: number, year: number) => {
-    return db
-      .select()
-      .from(budgets)
-      .where(
-        and(
-          eq(budgets.userId, userId),
-          eq(budgets.month, month),
-          eq(budgets.year, year),
-          isNull(budgets.deletedAt),
-        ),
-      );
-  },
-  ["listBudgets"],
-  {
-    tags: ["vault-module-budgets"],
-  },
-);
+function selectBudgets(userId: string, month: number, year: number) {
+  return db
+    .select()
+    .from(budgets)
+    .where(
+      and(
+        eq(budgets.userId, userId),
+        eq(budgets.month, month),
+        eq(budgets.year, year),
+        isNull(budgets.deletedAt),
+      ),
+    );
+}
 
-export const getTotalBudget = unstable_cache(
-  async (userId: string, month: number, year: number) => {
-    const [row] = await db
-      .select()
-      .from(budgets)
-      .where(
-        and(
-          eq(budgets.userId, userId),
-          eq(budgets.month, month),
-          eq(budgets.year, year),
-          isNull(budgets.categoryId),
-          isNull(budgets.deletedAt),
-        ),
-      )
-      .limit(1);
+export async function listBudgets(userId: string, month: number, year: number) {
+  "use cache";
+  cacheUserData(userId, "budgets");
 
-    return row ?? null;
-  },
-  ["getTotalBudget"],
-  {
-    tags: ["vault-module-budgets"],
-  },
-);
+  return selectBudgets(userId, month, year);
+}
+
+export async function getTotalBudget(userId: string, month: number, year: number) {
+  "use cache";
+  cacheUserData(userId, "budgets");
+
+  const [row] = await db
+    .select()
+    .from(budgets)
+    .where(
+      and(
+        eq(budgets.userId, userId),
+        eq(budgets.month, month),
+        eq(budgets.year, year),
+        isNull(budgets.categoryId),
+        isNull(budgets.deletedAt),
+      ),
+    )
+    .limit(1);
+
+  return row ?? null;
+}
 
 // Explicit check-then-write rather than ON CONFLICT: the unique index on
 // (userId, categoryId, month, year) doesn't enforce uniqueness for the
@@ -65,6 +65,8 @@ export async function upsertBudget(
     alertThresholdPercent?: number;
   },
 ) {
+  await assertOwnsReferences(userId, { categoryId: input.categoryId });
+
   const categoryCondition = input.categoryId
     ? eq(budgets.categoryId, input.categoryId)
     : isNull(budgets.categoryId);
@@ -90,7 +92,7 @@ export async function upsertBudget(
       .set({
         limitMinor: input.limitMinor,
         alertThresholdPercent: input.alertThresholdPercent ?? 80,
-        updatedAt: new Date(),
+        ...localEdit(),
       })
       .where(eq(budgets.id, existing.id))
       .returning();
@@ -110,7 +112,7 @@ export async function upsertBudget(
     result = created;
   }
 
-  revalidateTag("vault-module-budgets", "max");
+  invalidateUserData(userId, "budgets");
   return result;
 }
 
@@ -118,9 +120,9 @@ export async function upsertBudget(
 export async function deleteBudget(userId: string, id: string) {
   await db
     .update(budgets)
-    .set({ deletedAt: new Date() })
+    .set({ deletedAt: new Date(), ...localEdit() })
     .where(and(eq(budgets.id, id), eq(budgets.userId, userId)));
-  revalidateTag("vault-module-budgets", "max");
+  invalidateUserData(userId, "budgets");
 }
 
 // Copies last month's budgets forward if the target month/year has none yet.
@@ -130,10 +132,11 @@ export async function copyBudgetsForward(
   from: { month: number; year: number },
   to: { month: number; year: number },
 ) {
-  const existing = await listBudgets(userId, to.month, to.year);
+  // Uncached reads: this decides what to write.
+  const existing = await selectBudgets(userId, to.month, to.year);
   if (existing.length > 0) return [];
 
-  const source = await listBudgets(userId, from.month, from.year);
+  const source = await selectBudgets(userId, from.month, from.year);
   if (source.length === 0) return [];
 
   const inserted = await db
@@ -152,48 +155,47 @@ export async function copyBudgetsForward(
     )
     .returning();
 
-  revalidateTag("vault-module-budgets", "max");
+  invalidateUserData(userId, "budgets");
   return inserted;
 }
 
 // Amount spent per category for a month, expenses only (income/refund/
 // transfer don't count against a spending budget).
-export const getCategorySpending = unstable_cache(
-  async (userId: string, monthStart: string, monthEnd: string) => {
-    const rows = await db
-      .select({
-        categoryId: transactions.categoryId,
-        total: sum(transactions.amountMinor),
-      })
-      .from(transactions)
-      .where(
-        and(
-          eq(transactions.userId, userId),
-          eq(transactions.type, "expense"),
-          isNull(transactions.deletedAt),
-          gte(transactions.transactionDate, monthStart),
-          lte(transactions.transactionDate, monthEnd),
-        ),
-      )
-      .groupBy(transactions.categoryId);
+export async function getCategorySpending(userId: string, monthStart: string, monthEnd: string) {
+  "use cache";
+  cacheUserData(userId, "transactions");
 
-    return rows;
-  },
-  ["getCategorySpending"],
-  {
-    tags: ["vault-module-budgets"],
-  },
-);
+  const rows = await db
+    .select({
+      categoryId: transactions.categoryId,
+      total: sum(transactions.amountMinor),
+    })
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.userId, userId),
+        eq(transactions.type, "expense"),
+        isNull(transactions.deletedAt),
+        gte(transactions.transactionDate, monthStart),
+        lte(transactions.transactionDate, monthEnd),
+      ),
+    )
+    .groupBy(transactions.categoryId);
+
+  return rows;
+}
 
 // --- Sync engine support (native-app) ---
 
 export async function listBudgetsChangedSince(userId: string, since: Date) {
-  return db
+  const rows = await db
     .select()
     .from(budgets)
     .where(
       and(eq(budgets.userId, userId), or(gt(budgets.updatedAt, since), gt(budgets.deletedAt, since))),
-    );
+    )
+
+  return rows.map(toWire)
 }
 
 // Additive alongside upsertBudget, which stays as-is for the existing web
@@ -207,16 +209,18 @@ export async function upsertBudgetFromSync(
   values: Omit<typeof budgets.$inferInsert, "id" | "userId">,
   clientUpdatedAt: Date,
 ) {
+  await assertOwnsReferences(userId, values)
+  const stamps = syncedEdit(clientUpdatedAt)
   const [row] = await db
     .insert(budgets)
-    .values({ id, userId, ...values, updatedAt: clientUpdatedAt })
+    .values({ id, userId, ...values, ...stamps })
     .onConflictDoUpdate({
       target: budgets.id,
-      set: { ...values, updatedAt: clientUpdatedAt },
-      setWhere: sql`${budgets.userId} = ${userId} and ${budgets.updatedAt} < ${clientUpdatedAt}`,
+      set: { ...values, ...stamps },
+      setWhere: and(eq(budgets.userId, userId), lt(budgets.editedAt, stamps.editedAt)),
     })
     .returning();
 
-  revalidateTag("vault-module-budgets", "max");
+  invalidateUserData(userId, "budgets");
   return row;
 }

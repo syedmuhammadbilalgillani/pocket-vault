@@ -3,7 +3,7 @@ import Credentials from "next-auth/providers/credentials"
 import { z } from "zod"
 
 import { authenticateWithPassword } from "@/lib/auth/authenticate"
-import { createSession, getActiveSession, touchSession } from "@/lib/auth/session-store"
+import { createSession, getActiveSession, revokeSessionByToken, touchSession } from "@/lib/auth/session-store"
 import { getClientIp, maskIpAddress, summarizeUserAgent } from "@/lib/auth/request-info"
 import { logAuditEvent } from "@/lib/auth/audit"
 import "@/lib/auth/types"
@@ -70,6 +70,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       },
     }),
   ],
+  events: {
+    // Clearing the cookie isn't enough: the server-side session must end too.
+    async signOut(message) {
+      const sessionToken = "token" in message ? (message.token?.sessionToken as string | undefined) : undefined
+      if (sessionToken) await revokeSessionByToken(sessionToken)
+    },
+  },
   callbacks: {
     async jwt({ token, user }) {
       if (user?.sessionToken) {

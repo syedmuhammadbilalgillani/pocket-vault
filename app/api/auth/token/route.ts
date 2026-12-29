@@ -93,7 +93,7 @@ export async function POST(request: NextRequest) {
     console.error("[auth/token] failed", error)
     return withCors(
       NextResponse.json(
-        { error: error instanceof Error ? error.message : "Internal error" },
+        { error: "Internal error" },
         { status: 500 },
       ),
     )

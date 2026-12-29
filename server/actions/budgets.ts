@@ -1,6 +1,5 @@
 "use server";
 
-import { revalidatePath, revalidateTag } from "next/cache";
 import { z } from "zod";
 import { subMonths } from "date-fns";
 
@@ -55,16 +54,12 @@ export async function setBudget(
     alertThresholdPercent: parsed.data.alertThresholdPercent,
   });
 
-  revalidateTag("vault-module-budgets", "max");
-  revalidatePath("/budgets");
   return { status: "success" };
 }
 
 export async function deleteBudget(id: string) {
   const user = await requireUser();
   await deleteBudgetRow(user.id, id);
-  revalidateTag("vault-module-budgets", "max");
-  revalidatePath("/budgets");
 }
 
 export async function copyPreviousMonthBudgets(month: number, year: number) {
@@ -78,6 +73,4 @@ export async function copyPreviousMonthBudgets(month: number, year: number) {
     { month, year },
   );
 
-  revalidateTag("vault-module-budgets", "max");
-  revalidatePath("/budgets");
 }

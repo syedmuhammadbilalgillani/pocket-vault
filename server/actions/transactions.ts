@@ -1,6 +1,5 @@
 "use server";
 
-import { revalidatePath, revalidateTag } from "next/cache";
 import { z } from "zod";
 
 import { requireUser } from "@/lib/auth/require-user";
@@ -10,7 +9,7 @@ import {
   insertTransaction,
   updateTransactionRow,
   softDeleteTransaction as softDeleteTransactionRow,
-  getTransaction,
+  findTransaction,
 } from "@/server/repositories/transactions";
 
 const transactionSchema = z.object({
@@ -92,10 +91,6 @@ export async function createTransaction(
     tags: parseTags(parsed.data.tags),
   });
 
-  revalidateTag("vault-module-transactions", "max");
-  revalidateTag("vault-module-budgets", "max");
-  revalidateTag("vault-module-financial-accounts", "max");
-  revalidatePath("/expenses");
   return { status: "success" };
 }
 
@@ -115,9 +110,13 @@ export async function updateTransaction(
 
   const amountMinor = parseAmountToMinor(parsed.data.amount)!;
 
+  // The outgoing side of a transfer is stored negative but edited as a positive amount.
+  const existing = await findTransaction(user.id, id);
+  const isOutgoing = existing?.type === "transfer" && existing.amountMinor < 0;
+
   const updated = await updateTransactionRow(user.id, id, {
     type: parsed.data.type,
-    amountMinor,
+    amountMinor: isOutgoing && parsed.data.type === "transfer" ? -amountMinor : amountMinor,
     categoryId: parsed.data.categoryId || null,
     accountId: parsed.data.accountId || null,
     merchant: parsed.data.merchant || null,
@@ -130,25 +129,17 @@ export async function updateTransaction(
 
   if (!updated) return { status: "error", message: "Transaction not found" };
 
-  revalidateTag("vault-module-transactions", "max");
-  revalidateTag("vault-module-budgets", "max");
-  revalidateTag("vault-module-financial-accounts", "max");
-  revalidatePath("/expenses");
-  revalidatePath(`/expenses/${id}`);
   return { status: "success" };
 }
 
 export async function deleteTransaction(id: string) {
   const user = await requireUser();
   await softDeleteTransactionRow(user.id, id);
-  revalidateTag("vault-module-transactions", "max");
-  revalidateTag("vault-module-budgets", "max");
-  revalidatePath("/expenses");
 }
 
 export async function duplicateTransaction(id: string) {
   const user = await requireUser();
-  const existing = await getTransaction(user.id, id);
+  const existing = await findTransaction(user.id, id);
   if (!existing) throw new Error("Transaction not found");
 
   const copy = await insertTransaction(user.id, {
@@ -166,8 +157,5 @@ export async function duplicateTransaction(id: string) {
   });
 
   await logAuditEvent({ userId: user.id, eventType: "transaction.duplicated" });
-  revalidateTag("vault-module-transactions", "max");
-  revalidateTag("vault-module-budgets", "max");
-  revalidatePath("/expenses");
   return copy.id;
 }

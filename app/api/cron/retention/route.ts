@@ -4,6 +4,7 @@ import { subDays } from "date-fns"
 import { isAuthorizedCronRequest } from "@/lib/auth/cron"
 import { purgeOldTrashedVaultItems } from "@/server/repositories/vault-items"
 import { purgeOldDeletedTransactions } from "@/server/repositories/transactions"
+import { purgeExpiredRateLimits } from "@/lib/auth/rate-limit"
 import { logAuditEvent } from "@/lib/auth/audit"
 
 const TRASH_RETENTION_DAYS = 30
@@ -14,7 +15,7 @@ const TRASH_RETENTION_DAYS = 30
 // task from roadmap Phase 6/16 — until this runs, "delete" only ever
 // meant "moved to trash," which is fine for undo but not for someone who
 // actually wants their data gone.
-export async function POST(request: NextRequest) {
+async function run(request: NextRequest) {
   if (!isAuthorizedCronRequest(request)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   }
@@ -26,6 +27,8 @@ export async function POST(request: NextRequest) {
     purgeOldDeletedTransactions(cutoff),
   ])
 
+  await purgeExpiredRateLimits()
+
   await logAuditEvent({
     eventType: "cron.retention_purge",
     metadataRedacted: { vaultItemsPurged, transactionsPurged, cutoffDays: TRASH_RETENTION_DAYS },
@@ -33,3 +36,6 @@ export async function POST(request: NextRequest) {
 
   return NextResponse.json({ vaultItemsPurged, transactionsPurged })
 }
+
+// Vercel Cron sends GET; other schedulers usually POST.
+export { run as GET, run as POST }

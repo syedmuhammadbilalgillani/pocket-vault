@@ -1,39 +1,33 @@
 import "server-only";
 import { and, desc, eq, gt, gte, isNull, or } from "drizzle-orm";
-import { unstable_cache, revalidateTag } from "next/cache";
+import { cacheUserData, invalidateUserData } from "@/lib/cache";
 
 import { db } from "@/lib/database/connection";
 import { notifications } from "@/lib/database/schema";
 
-export const listNotifications = unstable_cache(
-  async (userId: string) => {
-    return db
-      .select()
-      .from(notifications)
-      .where(eq(notifications.userId, userId))
-      .orderBy(desc(notifications.createdAt));
-  },
-  ["listNotifications"],
-  {
-    tags: ["vault-module-notifications"],
-  },
-);
+export async function listNotifications(userId: string) {
+  "use cache";
+  cacheUserData(userId, "notifications");
 
-export const countUnreadNotifications = unstable_cache(
-  async (userId: string) => {
-    const rows = await db
-      .select({ id: notifications.id })
-      .from(notifications)
-      .where(
-        and(eq(notifications.userId, userId), isNull(notifications.readAt)),
-      );
-    return rows.length;
-  },
-  ["countUnreadNotifications"],
-  {
-    tags: ["vault-module-notifications"],
-  },
-);
+  return db
+    .select()
+    .from(notifications)
+    .where(eq(notifications.userId, userId))
+    .orderBy(desc(notifications.createdAt));
+}
+
+export async function countUnreadNotifications(userId: string) {
+  "use cache";
+  cacheUserData(userId, "notifications");
+
+  const rows = await db
+    .select({ id: notifications.id })
+    .from(notifications)
+    .where(
+      and(eq(notifications.userId, userId), isNull(notifications.readAt)),
+    );
+  return rows.length;
+}
 
 export async function markNotificationRead(userId: string, id: string) {
   await db
@@ -41,7 +35,7 @@ export async function markNotificationRead(userId: string, id: string) {
     .set({ readAt: new Date() })
     .where(and(eq(notifications.id, id), eq(notifications.userId, userId)));
 
-  revalidateTag("vault-module-notifications", "max");
+  invalidateUserData(userId, "notifications");
 }
 
 export async function markAllNotificationsRead(userId: string) {
@@ -50,7 +44,7 @@ export async function markAllNotificationsRead(userId: string) {
     .set({ readAt: new Date() })
     .where(and(eq(notifications.userId, userId), isNull(notifications.readAt)));
 
-  revalidateTag("vault-module-notifications", "max");
+  invalidateUserData(userId, "notifications");
 }
 
 export async function insertNotification(
@@ -62,7 +56,7 @@ export async function insertNotification(
     .values({ userId, ...values })
     .returning();
 
-  revalidateTag("vault-module-notifications", "max");
+  invalidateUserData(userId, "notifications");
   return row;
 }
 
